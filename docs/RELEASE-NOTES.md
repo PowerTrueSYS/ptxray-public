@@ -1,5 +1,55 @@
 # Release notes
 
+## v1.2.0
+
+A reference-data and inventory release. Check modules grow from 324 to
+387. CIS Level 1 demonstrated coverage stays 208 of 212 (209 mapped).
+If you downloaded v1.1.0, download v1.2.0, verify it against
+`SHA256SUMS`, and run it again.
+
+### Bundled security APAR seed
+
+A current AIX 7.3 TL4 (7300-04) box can now be judged against bundled
+security APAR rows. v1.1.0 had no 7300-04 seed row, so that check
+refused with "no bundled security APAR rows apply". v1.2.0 adds
+`IJ59563` (7300-04) and the sibling TL rows `IJ59564` (7300-03),
+`IJ59565` (7300-02), and `IJ59566` (7200-05), all carrying
+CVE-2026-16923 (`bos.mp64` local privilege escalation). The check still
+refuses when `instfix` cannot read the fix database; that is evidence
+handling, not a missing table row.
+
+Three HIPER rows for IBM node 7278066 are now in the same seed:
+`IJ57378` (7300-04), `IJ57303` (7300-03), `IJ57855` (7200-05). IBM
+publishes no CVE for that node; the display field carries the non-CVE
+token `HIPER-7278066`.
+
+### Firmware floor
+
+The firmware floor table is now full machine-type-model, so current
+Power10 E1050 (`9043-*`) and E1080 (`9080-HEX`) systems have a bundled
+family. Power9 E980 (`9080-M9S`) is listed. Scale-out 9105 and 9009
+rows are globbed (`9105-*`, `9009-*`).
+
+### Reference data
+
+Curator-verified `as_of` dates advance to 2026-08-18 for lifecycle,
+security advisories, and the CIS IBM AIX benchmark pin. The DISA STIG
+IBM AIX 7 date stays 2026-06-15 — that is DISA's publisher-benchmark-date.
+The 30-day lifecycle and security-advisory thresholds start from
+2026-08-18.
+
+The public package remains the monolith plus 387 standalone tools (390
+build outputs). This is not a collection-of-tools flip.
+
+### What did not change
+
+**No remediation of findings, no configuration change.** AIXray reads and
+reports; it does not remediate a host or alter its configuration.
+
+**Zero network calls during assessment execution.** The assessment logic and
+reference data are local to the script. Reports stay local unless the operator
+transfers them. Obtaining the script is, as always, a separate download.
+
 ## v1.1.0
 
 A defect-fix release. Zero new checks: the check-module count stays 324,
