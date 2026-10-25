@@ -45,26 +45,29 @@ if [ -n "$USAGE_GROUPS" ]; then
 else
   COMPLIANCE_USAGE=
 fi
-USAGE='usage: ibmi-scan [--html] [--json] [--all]'"$COMPLIANCE_USAGE"' --out DIR [--offline | --definitions-bundle FILE]
+USAGE='usage: ibmi-scan [--html] [--json] [--all]'"$COMPLIANCE_USAGE"' --out DIR [--offline]
   --all                        complete IBM i catalog (default); includes Level 1, Level 2, and operations
   --out DIR                    writes report.html, report.json, scan.ptx, ptxray-ibmi.json, facts, producers.tsv
-  --offline                    cache-only air-gapped run (/var/ptxray/definitions)
-  --definitions-bundle FILE    signed definitions envelope (air-gapped)
-PTxray downloads the latest signed definitions by default. Opt out with --offline (cache only) or --definitions-bundle FILE (air-gapped). DEFS rows come from the evaluate document. Every run assesses the currency pillar in addition to the selected standard; CIS Level 2 runs include the Level 1 controls.'
+  --offline                    cache-only air-gapped run (PTXRAY_OFFLINE=1 does the same)
+PTXRAY_IBMI_FIRMWARE_CHECK=off forces ck-cur-firmware to NOT ASSESSED (firmware currency not assessed: disabled). Default is on when the IBM FLRT firmware list is usable.
+PTxray downloads the latest definitions by default. Opt out with --offline (cache only). A source that cannot be fetched is NOT ASSESSED for the checks that need it; the scan continues.'
 
-PTXRAY_RUNNER_VERSION="1.8.4"
+PTXRAY_RUNNER_VERSION="1.9.0"
 
 WANT_HTML=0
 WANT_JSON=0
 COMPLIANCE=
 OUT_DIR=
 DEFS_OFFLINE=0
-DEFS_BUNDLE=
 DEFS_OFFLINE_SEEN=0
-DEFS_BUNDLE_SEEN=0
 BUNDLE=
 DEFS_SOURCE=
+DEFS_WARN_FORWARDED=0
+PTXRAY_DEFS_EXPORT=0
 MENU_MODE=0
+if [ "${PTXRAY_OFFLINE:-0}" = 1 ]; then
+  DEFS_OFFLINE=1
+fi
 
 if [ $# -eq 0 ]; then
   if [ -t 0 ] && [ -t 1 ]; then
@@ -138,19 +141,6 @@ while [ $# -gt 0 ]; do
       DEFS_OFFLINE=1
       shift
       ;;
-    --definitions-bundle)
-      if [ "$DEFS_BUNDLE_SEEN" -eq 1 ]; then
-        echo 'ibmi-scan: duplicate --definitions-bundle' >&2
-        exit 2
-      fi
-      DEFS_BUNDLE_SEEN=1
-      shift
-      case "${1:-}" in
-        ""|--*) echo "ibmi-scan: $USAGE" >&2; exit 2 ;;
-      esac
-      DEFS_BUNDLE=$1
-      shift
-      ;;
     *)
       echo "ibmi-scan: $USAGE" >&2
       exit 2
@@ -160,21 +150,15 @@ done
 
 if [ "$MENU_MODE" -eq 1 ]; then
   printf '%s\n' \
-    'PTxray downloads signed definitions before assessment. The assessment itself uses local evidence.' \
-    '  1. Update signed definitions now (default)' \
-    '  2. Use the last valid signed cache' \
-    '  3. Use a local signed definitions bundle' >&2
+    'PTxray downloads the latest definitions by default. Opt out with --offline (cache only).' \
+    '  1. Update definitions now (default)' \
+    '  2. Use the last cached copy' >&2
   printf 'Definitions [1]: ' >&2
   IFS= read -r MENU_ANSWER || exit 2
   case "${MENU_ANSWER:-1}" in
     1) ;;
     2) DEFS_OFFLINE=1 ;;
-    3)
-      printf 'Local signed bundle path: ' >&2
-      IFS= read -r DEFS_BUNDLE || exit 2
-      [ -n "$DEFS_BUNDLE" ] || exit 2
-      ;;
-    *) echo 'ibmi-scan: choose 1, 2, or 3' >&2; exit 2 ;;
+    *) echo 'ibmi-scan: choose 1 or 2' >&2; exit 2 ;;
   esac
   printf 'Assessment standard (%s) [all]: ' "$USAGE_GROUPS" >&2
   IFS= read -r COMPLIANCE || exit 2
@@ -194,11 +178,6 @@ if [ "$MENU_MODE" -eq 1 ]; then
   WANT_JSON=1
 fi
 
-if [ "$DEFS_OFFLINE" -eq 1 ] && [ -n "$DEFS_BUNDLE" ]; then
-  echo 'ibmi-scan: --offline conflicts with --definitions-bundle' >&2
-  exit 2
-fi
-
 [ -n "$COMPLIANCE" ] || COMPLIANCE=all
 if [ -z "$OUT_DIR" ]; then
   echo "ibmi-scan: $USAGE" >&2
@@ -207,13 +186,6 @@ fi
 
 if [ "$WANT_HTML" -eq 0 ] && [ "$WANT_JSON" -eq 0 ]; then
   WANT_HTML=1
-fi
-
-if [ -n "$DEFS_BUNDLE" ]; then
-  if [ ! -f "$DEFS_BUNDLE" ] || [ ! -r "$DEFS_BUNDLE" ]; then
-    echo "ibmi-scan: cannot read $DEFS_BUNDLE" >&2
-    exit 2
-  fi
 fi
 
 function resolve_door {
@@ -322,59 +294,62 @@ function take_bundle {
 }
 
 function defs_status_protocol_valid {
-  # Same status protocol as src/definitions-selector.ksh.
+  # PTXRAY-DEFS|2|ok|... or PTXRAY-DEFS|2|none|...
+  # Any registry-ordered subset of source ids. No length() — ksh88 lint.
   printf '%s\n' "$1" | awk -F'|' '
     function digits(s){return s~/^(0|[1-9][0-9]*)$/}
-    function positive(s){return s~/^[1-9][0-9]*$/&&length(s)<=18}
-    function hex64(s, i,c){if(length(s)!=64)return 0;for(i=1;i<=64;i++){c=substr(s,i,1);if(c!~/[0-9a-f]/)return 0}return 1}
-    function ymd(s){return s~/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/}
-    function dotted(s){return s~/^[0-9][0-9][0-9][0-9][.][0-9][0-9][.][0-9][0-9]$/}
-    function version(s){return length(s)>=1&&length(s)<=64&&s~/^[A-Za-z0-9][A-Za-z0-9._+-]*$/}
-    function created(s){return s~/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/}
+    function positive(s){return s~/^[1-9][0-9]*$/&&substr(s,19,1)==""}
+    function hex64(s, i,c){if(s!~/^[0-9a-f]*$/)return 0;i=0;while(i<64){c=substr(s,i+1,1);if(c=="")return 0;i++};return substr(s,65,1)==""}
     function generation(s, a,n){n=split(s,a,"-");return n==3&&a[1]=="g"&&positive(a[2])&&hex64(a[3])}
+    function known(id){return id=="cisa-kev"||id=="ibm-apar-csv"||id=="ibmi-psp-group-levels"||id=="ibm-flrt-firmware"}
+    function sources_ok(s, n,i,a,last,pos,id){
+      if(s=="") return 0
+      n=split(s,a,",")
+      last=0
+      for(i=1;i<=n;i++){
+        id=a[i]
+        if(!known(id)) return 0
+        pos=0
+        if(id=="cisa-kev") pos=1
+        else if(id=="ibm-apar-csv") pos=2
+        else if(id=="ibmi-psp-group-levels") pos=3
+        else if(id=="ibm-flrt-firmware") pos=4
+        if(pos<=last) return 0
+        last=pos
+      }
+      return 1
+    }
     NR!=1{bad=1}
     NR==1{
-      if(NF!=15&&NF!=16)bad=1
-      if($1!="PTXRAY-DEFS"||$2!="1"||$3!="ok")bad=1
-      if($4!="update"&&$4!="cache"&&$4!="local"&&$4!="cache-fallback")bad=1
-      if($5!~/^sequence=/||!positive(substr($5,10)))bad=1
-      if($6!~/^created_at=/||!created(substr($6,12)))bad=1
-      if($7!~/^age_days=/||!digits(substr($7,10)))bad=1
-      if($8!="freshness=current"&&$8!="freshness=stale")bad=1
-      if($9!~/^kev_version=/||!dotted(substr($9,13)))bad=1
-      if($10!~/^kev_as_of=/||!ymd(substr($10,11)))bad=1
-      if($11!~/^kev_sha256=/||!hex64(substr($11,12)))bad=1
-      if($12!~/^apar_version=/||!version(substr($12,14)))bad=1
-      if($13!~/^apar_as_of=/||!ymd(substr($13,12)))bad=1
-      if($14!~/^apar_sha256=/||!hex64(substr($14,13)))bad=1
-      if($15!~/^generation=/||!generation(substr($15,12)))bad=1
-      if(NF==16){
-        if($4!="cache-fallback"||$16!~/^error=(transport|size-limit|signature|rollback|malformed|unsafe-cache|lock-contention)$/)bad=1
-      } else if($4=="cache-fallback")bad=1
+      if($1!="PTXRAY-DEFS"||$2!="2") bad=1
+      if($3=="ok"){
+        if(NF!=9) bad=1
+        if($4!="update"&&$4!="cache") bad=1
+        if($5!~/^checked_at=/||!digits(substr($5,12))) bad=1
+        if($6!~/^age_days=/||!digits(substr($6,10))) bad=1
+        if($7!="freshness=current"&&$7!="freshness=stale") bad=1
+        if($8!~/^generation=/||!generation(substr($8,12))) bad=1
+        if($9!~/^sources=/||!sources_ok(substr($9,9))) bad=1
+      } else if($3=="none"){
+        if(NF!=6) bad=1
+        if($4!="update"&&$4!="cache") bad=1
+        if($5!~/^checked_at=/||!digits(substr($5,12))) bad=1
+        if($6!="sources=") bad=1
+      } else bad=1
     }
     END{exit bad||NR!=1?1:0}'
 }
 
 function defs_status_line {
-  # Exactly one PTXRAY-DEFS|1|ok status line on the downloader stdout.
+  # Exactly one PTXRAY-DEFS|2|ok or |none status line.
   awk -F'|' '
-    $1=="PTXRAY-DEFS" && $2=="1" && $3=="ok" {
+    $1=="PTXRAY-DEFS" && $2=="2" && ($3=="ok" || $3=="none") {
       if (seen) extra=1
       seen=1
       line=$0
     }
     END { if (!seen || extra) exit 1; print line }
   ' "$1"
-}
-
-function defs_map_origin {
-  # Map the downloader status mode onto report provenance.
-  case "$1" in
-    update) printf '%s\n' downloaded ;;
-    cache|cache-fallback) printf '%s\n' cache ;;
-    local) printf '%s\n' bundled ;;
-    *) return 1 ;;
-  esac
 }
 
 function invoke_ptxray_defs {
@@ -387,30 +362,16 @@ function invoke_ptxray_defs {
   shift
   shift
   if [ -x "$defs_sh" ]; then
-    "$defs_sh" "$@" >"$out_file" 2>"$err_file"
+    "$defs_sh" "$@" >"$out_file" 2>"$err_file" </dev/null
   else
-    ksh "$defs_sh" "$@" >"$out_file" 2>"$err_file"
+    ksh "$defs_sh" "$@" >"$out_file" 2>"$err_file" </dev/null
   fi
 }
 
-function defs_snapshot_usable {
-  # defs_snapshot_usable DIR
-  # Private snapshot must carry the shipped contract so doors can read
-  # $PTXRAY_DEFS_DIR/<id>.tsv. Missing any required file is not usable.
-  typeset d
-  d=$1
-  [ -n "$d" ] && [ -d "$d" ] || return 1
-  [ -s "$d/bundle.ptxray-defs" ] && [ -r "$d/bundle.ptxray-defs" ] || return 1
-  [ -s "$d/cisa-kev.json" ] && [ -r "$d/cisa-kev.json" ] || return 1
-  [ -s "$d/cisa-kev-cves.txt" ] && [ -r "$d/cisa-kev-cves.txt" ] || return 1
-  [ -s "$d/ibm-apar-csv.csv" ] && [ -r "$d/ibm-apar-csv.csv" ] || return 1
-  [ -s "$d/ibmi-psp-group-levels.tsv" ] && [ -r "$d/ibmi-psp-group-levels.tsv" ] || return 1
-  [ -s "$d/ibm-flrt-firmware.tsv" ] && [ -r "$d/ibm-flrt-firmware.tsv" ] || return 1
-  return 0
-}
-
 function defs_snapshot_bundle {
-  # defs_snapshot_bundle DEFS_SH GENERATION -> path of private snapshot bundle
+  # defs_snapshot_bundle DEFS_SH GENERATION -> path of private snapshot bundle.
+  # Success is the envelope plus defs-sources.tsv. A missing payload is
+  # that source's door, not a failed snapshot.
   typeset defs_sh gen snapdir rc
   defs_sh=$1
   gen=$2
@@ -420,164 +381,253 @@ function defs_snapshot_bundle {
   invoke_ptxray_defs "$defs_sh" "$WORKDIR/defs-snap.out" "$WORKDIR/defs-snap.err" \
     --snapshot "$gen" "$snapdir"
   rc=$?
-  if [ "$rc" -eq 0 ] && defs_snapshot_usable "$snapdir"; then
+  if [ "$rc" -eq 0 ] && [ -f "$snapdir/bundle.ptxray-defs" ] && [ -r "$snapdir/bundle.ptxray-defs" ] \
+      && [ -s "$snapdir/defs-sources.tsv" ]; then
     printf '%s\n' "$snapdir/bundle.ptxray-defs"
     return 0
   fi
-  rm -rf "$snapdir"
   return 1
 }
 
-function consume_verified_generation {
-  # consume_verified_generation DEFS_SH STATUS_FILE ALLOWED
-  # ALLOWED is comma-separated status modes (update,cache-fallback or cache).
-  # Returns 1 for an invalid status protocol, 2 when the protocol is valid
-  # but no usable private snapshot could be consumed. Every mode requires
-  # --snapshot; a downloader-emitted envelope path is never a fallback.
-  typeset defs_sh status_file allowed line mode gen origin cand
-  defs_sh=$1
-  status_file=$2
-  allowed=$3
-  line=$(defs_status_line "$status_file") || return 1
-  defs_status_protocol_valid "$line" || return 1
-  mode=$(printf '%s\n' "$line" | awk -F'|' '{print $4}')
-  gen=$(printf '%s\n' "$line" | awk -F'|' '{g=$15; sub(/^generation=/,"",g); print g}')
-  case ",$allowed," in
-    *",$mode,"*) ;;
-    *) return 1 ;;
-  esac
-  origin=$(defs_map_origin "$mode") || return 1
-  cand=
-  if [ -n "$gen" ]; then
-    cand=$(defs_snapshot_bundle "$defs_sh" "$gen") || cand=
+function write_ibmi_unavailable_tsv {
+  awk 'BEGIN {
+    printf "ibmi-psp-group-levels\tunavailable\tnone\t\t\t\t\t\t\t\t\n"
+    printf "ibm-flrt-firmware\tunavailable\tnone\t\t\t\t\t\t\t\t\n"
+  }' > "$WORKDIR/defs-sources.tsv"
+}
+
+function forward_ptxray_lines {
+  DEFS_WARN_FORWARDED=0
+  [ -f "$1" ] || return 0
+  awk '/^ptxray:/ { print }' "$1" >&2
+  if grep -q 'Using the copy' "$1" 2>/dev/null; then
+    DEFS_WARN_FORWARDED=1
   fi
-  if [ -z "$cand" ]; then
-    return 2
-  fi
-  take_bundle "$cand" "$origin"
-  return 0
+}
+
+function announce_defs_sources {
+  [ -s "$WORKDIR/defs-sources.tsv" ] || write_ibmi_unavailable_tsv
+  awk -F '\t' -v forwarded="${DEFS_WARN_FORWARDED:-0}" '
+    function label(id) {
+      if (id=="cisa-kev") return "CISA KEV list"
+      if (id=="ibm-apar-csv") return "IBM APAR feed"
+      if (id=="ibmi-psp-group-levels") return "IBM i PSP group levels"
+      if (id=="ibm-flrt-firmware") return "IBM FLRT firmware list"
+      return id
+    }
+    function noun(id) { return label(id) }
+    function host(id) {
+      if (id=="cisa-kev") return "www.cisa.gov"
+      if (id=="ibmi-psp-group-levels") return "public.dhe.ibm.com"
+      return "esupport.ibm.com"
+    }
+    function dataword(id) {
+      if (id=="cisa-kev") return "CISA data"
+      return "IBM data"
+    }
+    $1=="" || $1 ~ /^#/ { next }
+    {
+      lab = label($1)
+      if ($3=="direct" || $3=="cache") {
+        when = $6
+        if (when=="") when = $7
+        if (when=="") when = "unknown"
+        age = $5
+        if (age=="") age = "0"
+        printf "ptxray: data: %s %s, %s, age %sd\n", lab, when, $3, age
+        if ($3=="cache" && $11!="" && forwarded==0) {
+          ymd = substr($4, 1, 10)
+          if (ymd !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) ymd = "unknown"
+          asof = $6
+          if (asof=="") asof = "unknown"
+          printf "ptxray: WARNING: could not download %s from %s (%s).\n", noun($1), host($1), $11
+          printf "ptxray: Using the copy this host downloaded on %s (%s days old; %s dated %s).\n", ymd, age, dataword($1), asof
+        }
+      } else {
+        printf "ptxray: data: %s NOT AVAILABLE - checks that need it will be NOT ASSESSED\n", lab
+      }
+    }
+  ' "$WORKDIR/defs-sources.tsv" >&2
+}
+
+function hide_unusable_payloads {
+  # A source that is not ok|cache from direct|cache must not stay on disk.
+  # The door's missing-file branch is the NOT_ASSESSED for that check only.
+  typeset ids id file
+  [ -s "$WORKDIR/defs-sources.tsv" ] || return 0
+  [ -d "$WORKDIR/defs-snap" ] || return 0
+  ids=$(awk -F '\t' '
+    $1=="" || $1 ~ /^#/ { next }
+    {
+      if (($2=="ok" || $2=="cache") && ($3=="direct" || $3=="cache")) next
+      print $1
+    }
+  ' "$WORKDIR/defs-sources.tsv") || return 0
+  for id in $ids; do
+    case "$id" in
+      ibmi-psp-group-levels) file=ibmi-psp-group-levels.tsv ;;
+      ibm-flrt-firmware) file=ibm-flrt-firmware.tsv ;;
+      cisa-kev) file=cisa-kev.csv ;;
+      ibm-apar-csv) file=ibm-apar-csv.csv ;;
+      *) file= ;;
+    esac
+    if [ -n "$file" ]; then
+      rm -f "$WORKDIR/defs-snap/$file"
+    fi
+    if [ "$id" = "cisa-kev" ]; then
+      rm -f "$WORKDIR/defs-snap/cisa-kev.json" "$WORKDIR/defs-snap/cisa-kev-cves.txt"
+    fi
+  done
+}
+
+function defs_no_data {
+  PTXRAY_DEFS_EXPORT=0
+  write_ibmi_unavailable_tsv
+  announce_defs_sources
 }
 
 function acquire_definitions {
-  # Default: ptxray-defs.sh --update, parse the status protocol, then a
-  # verified private snapshot (never reopen /var/ptxray/definitions).
-  # --offline: ptxray-defs.sh --cache. Empty or unverified cache is a typed
-  # refusal naming --definitions-bundle. --definitions-bundle FILE:
-  # ptxray-defs.sh --local FILE (no network), then the same verified snapshot
-  # so doors see $PTXRAY_DEFS_DIR/<id>.tsv. Failed or incomplete --snapshot
-  # is a typed refusal in every mode; the envelope path is never a fallback.
-  typeset defs_sh rc
+  # --update, or --cache when --offline / PTXRAY_OFFLINE=1. A no-space
+  # downloader exit is 5. Every other failure continues with sources
+  # unavailable. The scan does not stop for missing definitions.
+  typeset defs_sh rc mode line kind gen cand origin
+  PTXRAY_DEFS_EXPORT=0
+  DEFS_WARN_FORWARDED=0
   if ! defs_sh=$(resolve_ptxray_defs); then
-    if [ -n "$DEFS_BUNDLE" ]; then
-      echo "ibmi-scan: --definitions-bundle: ptxray-defs.sh not found" >&2
-      exit 4
-    fi
-    if [ "$DEFS_OFFLINE" -eq 1 ]; then
-      echo "ibmi-scan: --offline: ptxray-defs.sh not found; supply --definitions-bundle FILE" >&2
-      exit 4
-    fi
-    echo "ibmi-scan: ptxray-defs.sh not found; use --definitions-bundle FILE or --offline" >&2
-    echo "PTxray downloads the latest signed definitions by default. Opt out with --offline (cache only) or --definitions-bundle FILE (air-gapped)." >&2
-    exit 4
-  fi
-  if [ -n "$DEFS_BUNDLE" ]; then
-    invoke_ptxray_defs "$defs_sh" "$WORKDIR/defs-status.out" "$WORKDIR/defs-status.err" \
-      --local "$DEFS_BUNDLE"
-    rc=$?
-    if [ "$rc" -ne 0 ]; then
-      cat "$WORKDIR/defs-status.err" >&2
-      echo "ibmi-scan: --definitions-bundle: signed envelope could not be verified" >&2
-      exit 4
-    fi
-    consume_verified_generation "$defs_sh" "$WORKDIR/defs-status.out" "local"
-    rc=$?
-    if [ "$rc" -eq 0 ]; then
-      return 0
-    fi
-    if [ "$rc" -eq 2 ]; then
-      echo "ibmi-scan: --definitions-bundle: signed envelope snapshot missing or incomplete; cannot supply definitions to doors" >&2
-      exit 4
-    fi
-    echo "ibmi-scan: --definitions-bundle: definitions downloader returned an invalid status protocol" >&2
-    exit 4
-  fi
-  if [ "$DEFS_OFFLINE" -eq 1 ]; then
-    invoke_ptxray_defs "$defs_sh" "$WORKDIR/defs-status.out" "$WORKDIR/defs-status.err" --cache
-    rc=$?
-    if [ "$rc" -ne 0 ]; then
-      cat "$WORKDIR/defs-status.err" >&2
-      echo "ibmi-scan: --offline: signed definitions cache is empty; supply --definitions-bundle FILE" >&2
-      exit 4
-    fi
-    consume_verified_generation "$defs_sh" "$WORKDIR/defs-status.out" "cache"
-    rc=$?
-    if [ "$rc" -eq 0 ]; then
-      return 0
-    fi
-    if [ "$rc" -eq 2 ]; then
-      echo "ibmi-scan: --offline: signed definitions snapshot missing or incomplete; supply --definitions-bundle FILE" >&2
-      exit 4
-    fi
-    echo "ibmi-scan: --offline: signed definitions cache could not be verified; supply --definitions-bundle FILE" >&2
-    exit 4
-  fi
-  invoke_ptxray_defs "$defs_sh" "$WORKDIR/defs-status.out" "$WORKDIR/defs-status.err" --update
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    cat "$WORKDIR/defs-status.err" >&2
-    echo "ibmi-scan: definitions download failed; use --definitions-bundle FILE or --offline" >&2
-    exit 4
-  fi
-  consume_verified_generation "$defs_sh" "$WORKDIR/defs-status.out" "update,cache-fallback"
-  rc=$?
-  if [ "$rc" -eq 0 ]; then
+    defs_no_data
     return 0
   fi
-  if [ "$rc" -eq 2 ]; then
-    echo "ibmi-scan: definitions snapshot missing or incomplete; use --definitions-bundle FILE or --offline" >&2
-    exit 4
+  mode=--update
+  if [ "$DEFS_OFFLINE" -eq 1 ]; then
+    mode=--cache
   fi
-  echo "ibmi-scan: definitions downloader returned an invalid status protocol; use --definitions-bundle FILE or --offline" >&2
-  exit 4
+  invoke_ptxray_defs "$defs_sh" "$WORKDIR/defs-status.out" "$WORKDIR/defs-status.err" "$mode"
+  rc=$?
+  forward_ptxray_lines "$WORKDIR/defs-status.err"
+  if [ "$rc" -eq 5 ]; then
+    echo "ibmi-scan: no space for definitions" >&2
+    exit 5
+  fi
+  line=$(defs_status_line "$WORKDIR/defs-status.out" 2>/dev/null) || line=
+  if [ -z "$line" ] || ! defs_status_protocol_valid "$line"; then
+    defs_no_data
+    return 0
+  fi
+  kind=$(printf '%s\n' "$line" | awk -F'|' '{print $3}')
+  if [ "$kind" = "none" ] || [ "$rc" -ne 0 ]; then
+    invoke_ptxray_defs "$defs_sh" "$WORKDIR/defs-sources.tsv" "$WORKDIR/defs-sources.err" --sources
+    if [ "$?" -ne 0 ] || [ ! -s "$WORKDIR/defs-sources.tsv" ]; then
+      defs_no_data
+      return 0
+    fi
+    announce_defs_sources
+    return 0
+  fi
+  gen=$(printf '%s\n' "$line" | awk -F'|' '{g=$8; sub(/^generation=/,"",g); print g}')
+  cand=$(defs_snapshot_bundle "$defs_sh" "$gen") || cand=
+  if [ -z "$cand" ] || [ ! -s "$WORKDIR/defs-snap/defs-sources.tsv" ]; then
+    defs_no_data
+    return 0
+  fi
+  if ! cp "$WORKDIR/defs-snap/defs-sources.tsv" "$WORKDIR/defs-sources.tsv"; then
+    defs_no_data
+    return 0
+  fi
+  hide_unusable_payloads
+  origin=$(printf '%s\n' "$line" | awk -F'|' '{print $4}')
+  case "$origin" in
+    update) origin=direct ;;
+    cache) origin=cache ;;
+    *) origin=none ;;
+  esac
+  take_bundle "$cand" "$origin"
+  PTXRAY_DEFS_EXPORT=1
+  announce_defs_sources
+  return 0
 }
 
-function stamp_defs_status {
-  # stamp_defs_status FILE SOURCE -- defs.mode live vs bundle so the
-  # report data-sources block can show downloaded / cache / bundled.
-  typeset src tmp origin
-  src=$1
-  origin=$2
-  [ -f "$src" ] || return 0
-  case "$origin" in
-    downloaded|cache) ;;
-    *) return 0 ;;
+function write_unavailable_defs {
+  typeset created day
+  created=$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null) || created=
+  case "$created" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*) ;;
+    *) created=1970-01-01T00:00:00Z ;;
   esac
-  tmp=$src.stamp
-  awk -v origin="$origin" '
-    /"mode": "bundle"/ {
-      sub(/"mode": "bundle"/, "\"mode\": \"live\"")
+  day=${created%%T*}
+  cat > "$WORKDIR/status.json" <<EOF
+{
+  "schema": "aixray-definitions-evaluate/1",
+  "evaluated_at": "$day",
+  "overall": "UNVERIFIED",
+  "mode": "live",
+  "origin": "none",
+  "fetch": "none",
+  "created_at": "$created",
+  "bundle_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "firmware_covered": false,
+  "source_count": 2,
+  "sources": [
+    { "id": "ibmi-psp-group-levels", "loaded": false, "version": "unknown", "version_basis": "unknown", "as_of": "unknown", "as_of_basis": "unknown", "payload_sha256": "unknown", "age_days": null, "threshold_days": 7, "status": "UNKNOWN", "reason": "not supplied" },
+    { "id": "ibm-flrt-firmware", "loaded": false, "version": "unknown", "version_basis": "unknown", "as_of": "unknown", "as_of_basis": "unknown", "payload_sha256": "unknown", "age_days": null, "threshold_days": 7, "status": "UNKNOWN", "reason": "not supplied" }
+  ]
+}
+EOF
+}
+
+function merge_defs_tsv {
+  [ -s "$WORKDIR/status.json" ] || return 0
+  [ -s "$WORKDIR/defs-sources.tsv" ] || return 0
+  awk -F '\t' '
+    function label(id) {
+      if (id=="cisa-kev") return "CISA KEV list"
+      if (id=="ibm-apar-csv") return "IBM APAR feed"
+      if (id=="ibmi-psp-group-levels") return "IBM i PSP group levels"
+      if (id=="ibm-flrt-firmware") return "IBM FLRT firmware list"
+      return id
     }
-    /"id":/ && /"as_of":/ {
-      if ($0 !~ /"origin":/) {
-        sub(/\{[[:space:]]*/, "{ \"origin\": \"" origin "\", ")
+    function jesc(s) {
+      gsub(/\\/, "\\\\", s)
+      gsub(/"/, "\\\"", s)
+      return s
+    }
+    NR==FNR {
+      if ($1=="" || $1 ~ /^#/) next
+      st[$1]=$2
+      og[$1]=$3
+      ag[$1]=$5
+      ao[$1]=$6
+      ver[$1]=$7
+      have[$1]=1
+      next
+    }
+    {
+      line=$0
+      if (index(line, "\"mode\": \"bundle\"")) sub(/"mode": "bundle"/, "\"mode\": \"live\"", line)
+      if (index(line, "\"id\"") && index(line, "\"as_of\"")) {
+        id=""
+        if (match(line, /"id": "[^"]*"/)) id=substr(line, RSTART+7, RLENGTH-8)
+        if (have[id]==1) {
+          if (ao[id] ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/)
+            sub(/"as_of": "[^"]*"/, "\"as_of\": \"" ao[id] "\"", line)
+          extra=", \"fetch_state\": \"" jesc(st[id]) "\", \"data_origin\": \"" jesc(og[id]) "\", \"data_age_days\": \"" jesc(ag[id]) "\", \"data_label\": \"" jesc(label(id)) "\", \"data_version\": \"" jesc(ver[id]) "\""
+          if (sub(/}[[:space:]]*,[[:space:]]*$/, extra " },", line) == 0)
+            sub(/}[[:space:]]*$/, extra " }", line)
+        }
       }
+      print line
     }
-    { print }
-  ' "$src" > "$tmp" || return 0
-  mv "$tmp" "$src"
+  ' "$WORKDIR/defs-sources.tsv" "$WORKDIR/status.json" > "$WORKDIR/status-fetch.json" || return 0
+  mv "$WORKDIR/status-fetch.json" "$WORKDIR/status.json"
 }
 
 function export_defs_dir {
-  # Dispatch (and therefore every door) sees the private snapshot.
-  # Incomplete or missing snapshot is a typed refusal: a report that
-  # cannot check the IBM i currency doors is not composed.
-  if defs_snapshot_usable "$WORKDIR/defs-snap"; then
+  # Doors read only the payloads that survived hide_unusable_payloads.
+  # No snapshot means PTXRAY_DEFS_DIR stays unset and each door refuses.
+  if [ "${PTXRAY_DEFS_EXPORT:-0}" -eq 1 ] && [ -d "$WORKDIR/defs-snap" ]; then
     PTXRAY_DEFS_DIR=$WORKDIR/defs-snap
     export PTXRAY_DEFS_DIR
-    return 0
   fi
-  echo "ibmi-scan: definitions snapshot missing or incomplete; cannot supply definitions to doors" >&2
-  exit 4
+  return 0
 }
 
 # --- resolve every selected mode's doors before any exec ---
@@ -619,10 +669,8 @@ umask 077
 mkdir "$WORKDIR" || { echo "ibmi-scan: cannot write work dir" >&2; exit 1; }
 trap 'rm -rf "$WORKDIR"' 0 1 2 3 15
 
-# Default: download. --offline: cache only. --definitions-bundle FILE: that
-# signed envelope via ptxray-defs.sh --local (no network), then snapshot.
-# Snapshot dir is exported so dispatch (and every door) can read
-# $PTXRAY_DEFS_DIR/<id>.tsv.
+# Default: download. --offline / PTXRAY_OFFLINE=1: cache only.
+# A missing source is NOT ASSESSED for the doors that read it.
 acquire_definitions
 export_defs_dir
 
@@ -768,18 +816,19 @@ BEGIN {
 }
 ' > "$OUT_DIR/fact-os.json" || refuse "cannot write $OUT_DIR/fact-os.json"
 
-# --- defs status JSON from the evaluate document (AIX path) ---
+# --- defs status JSON. Missing data continues; it is not a refusal. ---
 if [ -z "$BUNDLE" ] || [ ! -f "$BUNDLE" ] || [ ! -r "$BUNDLE" ]; then
-  refuse "definitions bundle missing after acquire"
+  write_unavailable_defs
+else
+  ksh "$DEF_EVAL" --bundle "$BUNDLE" --out "$WORKDIR/status.json"
+  rc=$?
+  if [ "$rc" -ne 0 ] || [ ! -s "$WORKDIR/status.json" ]; then
+    write_unavailable_defs
+  fi
 fi
-ksh "$DEF_EVAL" --bundle "$BUNDLE" --out "$WORKDIR/status.json"
-rc=$?
-if [ "$rc" -ne 0 ]; then
-  exit "$rc"
-fi
-stamp_defs_status "$WORKDIR/status.json" "$DEFS_SOURCE"
+merge_defs_tsv
 if [ ! -s "$WORKDIR/status.json" ]; then
-  refuse "cannot write definitions status JSON"
+  write_unavailable_defs
 fi
 
 : > "$WORKDIR/state.tsv"

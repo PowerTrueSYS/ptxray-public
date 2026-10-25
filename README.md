@@ -48,12 +48,12 @@ IBM FLRTVC and IBM's APAR feed are separately acquired vendor inputs, not redist
 
 ## Get PTxray
 
-Version: 1.8.4
+Version: 1.9.0
 
-Download the complete signed [PTxray v1.8.4 release](https://github.com/PowerTrueSYS/ptxray-public/releases/tag/v1.8.4) for your platform:
+Download the complete signed [PTxray v1.9.0 release](https://github.com/PowerTrueSYS/ptxray-public/releases/tag/v1.9.0) for your platform:
 
-- [AIX report bundle](https://github.com/PowerTrueSYS/ptxray-public/releases/download/v1.8.4/ptxray-report-aix-1.8.4.tar)
-- [IBM i report bundle](https://github.com/PowerTrueSYS/ptxray-public/releases/download/v1.8.4/ptxray-report-ibmi-1.8.4.tar)
+- [AIX report bundle](https://github.com/PowerTrueSYS/ptxray-public/releases/download/v1.9.0/ptxray-report-aix-1.9.0.tar)
+- [IBM i report bundle](https://github.com/PowerTrueSYS/ptxray-public/releases/download/v1.9.0/ptxray-report-ibmi-1.9.0.tar)
 
 Follow [the verification guide](docs/VERIFY.md) before extracting or running code with privileges. Keep the complete bundle intact: the top-level runner copies require its tool tree, helpers, libraries, and data.
 
@@ -68,7 +68,7 @@ After verifying the release:
 ```sh
 mkdir ptxray-aix
 cd ptxray-aix
-tar -xf ../ptxray-report-aix-1.8.4.tar
+tar -xf ../ptxray-report-aix-1.9.0.tar
 mkdir report
 ksh dist/tools/aixray-scan.ksh --html --pdf --json --compliance all --out report
 ```
@@ -133,13 +133,13 @@ For changes in each version, see the [release notes](docs/RELEASE-NOTES.md) and 
 
 The product entry points are the report runners inside the versioned report bundles, with these exact commands:
 
-AIX (`ptxray-report-aix-1.8.4.tar`):
+AIX (`ptxray-report-aix-1.9.0.tar`):
 
 ```sh
 ksh dist/tools/aixray-scan.ksh --html --pdf --json --compliance all --out DIR
 ```
 
-IBM i (`ptxray-report-ibmi-1.8.4.tar`):
+IBM i (`ptxray-report-ibmi-1.9.0.tar`):
 
 ```sh
 ksh dist/tools/ibmi-scan.ksh --html --json --compliance all --out DIR

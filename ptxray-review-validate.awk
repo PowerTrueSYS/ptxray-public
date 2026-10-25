@@ -4256,9 +4256,10 @@ function exact_optional_currency_warning(value,    count, noun, pronoun, expecte
     expected = "CURRENCY UNVERIFIED — " count \
       " optional operator-supplied " noun " not supplied; " pronoun \
       " vulnerability and firmware currency cross-checks are NOT ASSESSED. " \
-      "Supply local inputs: --definitions-bundle, --flrtvc-report, or " \
+      "Supply local inputs: --flrtvc-report, or " \
       "--flrtvc-ksh with --flrtvc-apar-csv; for Contract-v2, use " \
-      "--kev-json and --firmware-lifecycle-report."
+      "--kev-json and --firmware-lifecycle-report. " \
+      "Run without --offline, or refresh the cache at /var/ptxray/data."
     if (value == expected) return 1
   }
   return 0
