@@ -4,6 +4,67 @@
 
 PTxray 1.8.2 and 1.8.4 were run end to end with `ptxray-vios.sh` on a live, bare VIOS 4.1.2.00 in September 2026. See [docs/evidence/vios-live-acceptance.md](evidence/vios-live-acceptance.md). For a bare VIOS, this supersedes the older "VIOS lane remains disabled pending live VIOS acceptance" lines (v1.5.0 to v1.7.0) and the "not a live test" / "not a live configured VIOS" lines (v1.8.3 and v1.8.4). Configured SEA failover, NPIV, virtual SCSI, and Shared Storage Pools were verified live only in the not-present case and are still not live-tested. The entries below are unchanged.
 
+<!-- PTXRAY-PUBLICATION-READY:v1.9.0 -->
+
+## v1.9.0
+
+**If you run 1.8.x with the PowerTrue-hosted definitions bundle, you must
+upgrade.** PowerTrue no longer hosts any definitions bundle. A 1.8.x client
+that downloads that bundle will fail to get definition data. Download v1.9.0
+and run it instead.
+
+### What changed for you
+
+**The scan fetches its own definitions at run time.** Before it assesses the
+host, the scan downloads the reference data directly from the publishers over
+HTTPS:
+
+- AIX: the IBM APAR CSV and the pinned IBM FLRTVC engine from
+  `esupport.ibm.com`, and the CISA Known Exploited Vulnerabilities (KEV) list
+  from `www.cisa.gov`.
+- IBM i: the IBM PSP group levels from `public.dhe.ibm.com` and the IBM FLRT
+  firmware data from `esupport.ibm.com`.
+
+curl is not required. The downloader uses `openssl s_client` and verifies TLS
+against the system CA store. If `s_client` is unusable, it falls back to a
+fixed-path curl, then perl, then python3, still only to the same hosts. The
+download sends no assessment data. Scan results and host data never leave the
+host. PowerTrue does not host, sign or redistribute this data.
+
+**Downloads are cached.** Data is cached in `/var/ptxray/data`. A scan within
+24 hours of the last successful download reuses the cache and does not
+download again. If a download fails, a cached copy up to 30 days old is used,
+and the scan prints a WARNING. Data that is missing or older than 30 days is
+reported as NOT ASSESSED, and the scan continues.
+
+**Opt out with `--offline` or `PTXRAY_OFFLINE=1`.** The scan then reads only
+this host's cache and does not download. Data-dependent checks report NOT
+ASSESSED unless an earlier connected run on the same host filled the cache.
+There is no import flag.
+
+### Download
+
+Two report bundles, from the signed v1.9.0 release:
+
+- `ptxray-report-aix-1.9.0.tar` (AIX and VIOS)
+- `ptxray-report-ibmi-1.9.0.tar` (IBM i)
+
+Verify the signed manifest and checksums (`docs/VERIFY.md`) before you extract
+or run the bundles. The run commands are in `README.md`.
+
+### Tested platforms
+
+The support matrix is in `README.md` ("Run a complete AIX assessment" and
+"Run a complete IBM i assessment"): AIX 7.2 or 7.3, and IBM i 7.4 or 7.5.
+
+This release was tested on AIX 7.3 and IBM i 7.5. It was not tested on AIX
+7.2 or IBM i 7.4.
+
+### Run time
+
+A full IBM i scan takes about 1.5 hours, the same as in earlier releases.
+The full AIX selection can take tens of minutes on a small partition.
+
 <!-- PTXRAY-PUBLICATION-READY:v1.8.4 -->
 
 ## v1.8.4
