@@ -58,7 +58,6 @@ CUSTOMER_FILES = (
 VIOS_SURFACES = (
     ROOT / "README.md",
     ROOT / "SECURITY.md",
-    ROOT / "AGENTS.md",
     ROOT / "docs" / "SUPPORT-MATRIX.md",
     ROOT / "docs" / "auditing-aix.md",
     ROOT / "llms.txt",
