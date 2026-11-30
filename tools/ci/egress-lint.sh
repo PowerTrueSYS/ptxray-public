@@ -1,7 +1,7 @@
 #!/bin/sh
 # egress-lint.sh -- the product no-assessment-network static grep-class lint.
 # Explicitly demoted to "a cheap, fast, PR-time tripwire" -- NOT the enforcement
-# mechanism. The syscall-trace CI in egress-trace.sh (and a real AIX truss lab
+# mechanism. The syscall-trace CI in egress-trace.sh (and an AIX truss
 # run) is the real enforcement mechanism (b).
 # A grep is "readily bypassed by shell variables, other clients, Python/Perl
 # sockets, or direct socket code" (§3.3's own words) -- this catches the common
@@ -121,7 +121,13 @@ def invoked_dns(command):
         return False
 
     executable = command_name(command[0])
+    # Awk and other embedded text use `dig` as a variable (`dig =`, `dig !=`).
+    # A real client invocation is `dig <name>`, not an operator.
     if executable in dns_clients:
+        if len(command) >= 2 and command[1] in {
+            "=", "==", "!=", "~", "!~", "<", ">", "<=", ">=", "+=", "-=",
+        }:
+            return False
         return True
 
     # `aix` is the scanner's fixture/live-read boundary: aix KEY COMMAND ARGS.

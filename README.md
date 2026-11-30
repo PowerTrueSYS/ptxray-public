@@ -105,7 +105,7 @@ IBM i 7.4 or 7.5 requires PASE ksh and QSECOFR as both session and effective use
 ```sh
 mkdir ptxray-ibmi
 cd ptxray-ibmi
-tar -xf ../ptxray-report-ibmi-1.8.4.tar
+tar -xf ../ptxray-report-ibmi-1.9.0.tar
 mkdir report
 ksh dist/tools/ibmi-scan.ksh --html --json --compliance all --out report
 ```

@@ -301,8 +301,8 @@ is a separate piece of work that starts from it.
 
 **A refusal reads as a refusal.** A control PTxray could not assess renders
 the word `NOT ASSESSED`, a box saying why it could not be assessed, and the
-severity that control would have carried — as `ck-sec-apars` does on our lab
-box, rendering `NOT ASSESSED`, `The probe ran but produced no output to
+severity that control would have carried — as `ck-sec-apars` does when the
+probe produces no output, rendering `NOT ASSESSED`, `The probe ran but produced no output to
 assess.` and a `high` exposure — so an unassessed critical control
 cannot sit on the page wearing the same shape as a passing one. It groups
 with the warnings and it counts as a warning in the pillar score. It is never
@@ -373,8 +373,8 @@ called out here so nobody reads a quiet currency panel as a pass.
 
 The definitions lane is a different mechanism and its evaluator does work.
 Supply a `.aixray-defs` bundle and PTxray reads every source in it offline,
-with no network call: on our lab box a current bundle evaluated to
-`UNVERIFIED` because one source was 42 days old against a 30-day threshold — a
+with no network call. A bundle whose source is 42 days old against a 30-day
+threshold evaluates to `UNVERIFIED` — a
 real verdict on real data, which is exactly what the currency lane cannot yet
 give you.
 
