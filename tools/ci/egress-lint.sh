@@ -121,12 +121,11 @@ def invoked_dns(command):
         return False
 
     executable = command_name(command[0])
-    # Awk and other embedded text use `dig` as a variable (`dig =`, `dig !=`).
-    # A real client invocation is `dig <name>`, not an operator.
+    # The signed runner's awk uses `dig` as a variable (`dig = f[i]`,
+    # `if (dig != "")`). Only those two operators, and only for `dig`, are
+    # exempt; redirections and every other client stay flagged.
     if executable in dns_clients:
-        if len(command) >= 2 and command[1] in {
-            "=", "==", "!=", "~", "!~", "<", ">", "<=", ">=", "+=", "-=",
-        }:
+        if executable == "dig" and len(command) >= 2 and command[1] in {"=", "!="}:
             return False
         return True
 

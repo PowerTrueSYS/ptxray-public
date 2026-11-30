@@ -1,6 +1,6 @@
 {
   "name": "ptxray-public-tests",
-  "description": "Focused public-contract checks for the unpublished PTxray 1.5 release candidate",
+  "description": "Public-contract checks for PTxray releases",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
